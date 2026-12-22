@@ -9,8 +9,7 @@ Where you edit:   grep -n '✏' agent.py   (six marks, one per place)
 Steps and gates:  https://anthropicpartnerbasecamp.bts.com/
 """
 from __future__ import annotations
-import json
-from pathlib import Path
+import os
 from typing import Any, Dict, List
 from support import (MODEL, SYSTEM_PROMPT, call_local, execute_tool, mcp_client,
                      new_session, next_available_day, record_tool_result,
@@ -19,69 +18,75 @@ from support import (MODEL, SYSTEM_PROMPT, call_local, execute_tool, mcp_client,
 MAX_TOOL_CALLS = 8  # Larkspur's own build capped the loop here; then a human takes over.
 
 TONE_ADDENDUM = ""                       # ✏️ Build 4, step 4.1, intelligence goal
-EXTRA_TOOLS: List[Dict[str, Any]] = [   # ✏️ Build 2, step 2.1: schemas for the tools you add
+EXTRA_TOOLS: List[Dict[str, Any]] = [    # ✏️ Build 2, step 2.1: schemas for the tools you add
     {
-        "name": "cause_in_plain_words",
+        "name": "ground_stop_status",
         "description": (
-            "Translate the cause of a flight delay, diversion, or cancellation into "
-            "plain, customer-friendly language using the disruption policy. "
-            "Call this after get_flight_status reports a delay, diversion, or cancellation, "
-            "using its cause_code, before giving the first customer-facing explanation "
-            "of the disruption; do not wait for the customer to ask. Use only the "
-            "policy-approved cause label returned by this tool (plain_words for English "
-            "or plain_words_es for Spanish). Never infer a cause from customer text, "
-            "elaborate on the cause, or assign blame to weather services, air traffic "
-            "control, crews, or maintenance teams. If the tool fails, do not guess."
+            "Check whether a named airport is under a ground stop right now. "
+            "Call this when a customer asks 'Is Denver still stopped?', 'When will "
+            "the ground stop lift?', or anything about airport-wide halts. Returns "
+            "whether the stop is active, the start time, and the estimated end time. "
+            "Returns clear if no ground stop is found for that airport."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
-                "cause_code": {
+                "airport": {
                     "type": "string",
-                    "enum": ["WX", "ATC", "MX", "CREW", "SEC"],
-                    "description": "The cause code returned by get_flight_status.",
+                    "description": "Three-letter IATA airport code, e.g. DEN, BNA, AUS.",
                 },
             },
-            "required": ["cause_code"],
+            "required": ["airport"],
         },
     },
 ]
 
-def cause_in_plain_words(cause_code: str) -> Dict[str, str]:
-    """Return the policy-approved English and Spanish labels for a cause code."""
-    if cause_code not in {"WX", "ATC", "MX", "CREW", "SEC"}:
-        raise ValueError(f"Unknown disruption cause code: {cause_code}")
 
-    # Resolve the policy locally; Claude supplies only the cause code.
-    base = Path(__file__).resolve().parent
-    candidates = (
-        base / "data" / "americas" / "disruption_policy.json",
-        # base / "support" / "disruption_policy.json",
-        # base / "support" / "data" / "disruption_policy.json",
-    )
-    policy_path = next((path for path in candidates if path.is_file()), None)
-    if policy_path is None:
-        raise FileNotFoundError("disruption_policy.json was not found in the project")
+def _ground_stop_status(airport: str) -> dict:
+    import csv
+    import json
+    import re
 
-    with policy_path.open(encoding="utf-8") as policy_file:
-        policy = json.load(policy_file)
+    base = os.path.dirname(__file__)
+    flights_path = os.path.join(base, "data", "americas", "flights.csv")
+    bookings_path = os.path.join(base, "data", "americas", "bookings.json")
 
-    # Policy v14.3: customer_wording.cause_attribution requires these exact labels.
-    labels = policy["cause_labels_customer"][cause_code]
-    english = labels["en"]
-    spanish = labels["es"]
-    if not all(isinstance(label, str) and label.strip() for label in (english, spanish)):
-        raise ValueError(f"Invalid customer-facing policy labels for {cause_code}")
+    try:
+        with open(bookings_path, encoding="utf-8") as fh:
+            fixture_clock = json.load(fh).get("fixture_clock", "")
+    except OSError:
+        fixture_clock = ""
 
-    return {
-        "cause_code": cause_code,
-        "plain_words": english,
-        "plain_words_es": spanish,
-    }
+    code = (airport or "").strip().upper()
+    matches = []
+    try:
+        with open(flights_path, encoding="utf-8") as fh:
+            for row in csv.DictReader(fh):
+                remark = row.get("remarks", "") or ""
+                if code in remark and "ground stop" in remark.lower():
+                    matches.append(remark)
+    except OSError as exc:
+        return {"airport": code, "status": "unknown", "error": str(exc)}
+
+    if not matches:
+        return {"airport": code, "status": "clear", "fixture_now": fixture_clock}
+
+    window = None
+    for remark in matches:
+        m = re.search(r"(\d{1,2}:\d{2})-(\d{1,2}:\d{2})\s*(\w+)", remark)
+        if m:
+            window = {"start": m.group(1), "end": m.group(2), "tz": m.group(3)}
+            break
+
+    result = {"airport": code, "status": "active", "fixture_now": fixture_clock}
+    if window:
+        result["start"] = window["start"] + " " + window["tz"]
+        result["lifts_at"] = window["end"] + " " + window["tz"]
+    return result
 
 
 LOCAL_TOOLS: Dict[str, Any] = {         # ✏️ Build 2, step 2.1: the functions behind them
-    "cause_in_plain_words": cause_in_plain_words,
+    "ground_stop_status": _ground_stop_status,
 }
 
 
@@ -149,7 +154,7 @@ def run_agent(pnr: str, last_name: str, message: str) -> str:            # ✏�
 def tool_list() -> List[Dict[str, Any]]:                   # ✏️ Build 2, step 2.2
     """Given. Exactly what Claude is offered on every turn; run.py --show-tools
     prints this list."""
-    return build_tools()
+    return build_tools() + EXTRA_TOOLS + mcp_client.discover()
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -158,7 +163,7 @@ def tool_list() -> List[Dict[str, Any]]:                   # ✏️ Build 2, ste
 # ──────────────────────────────────────────────────────────────────────────────
 def build_tools() -> List[Dict[str, Any]]:                 # ✏️ Build 1, step 1.3
     """Anthropic-shaped schemas: name, description, input_schema. What Claude is
-    told about the built-in tools and the tools registered in EXTRA_TOOLS."""
+    told about each of the nine tools, and all it is ever told."""
     return [
         {
             "name": "lookup_booking",
@@ -190,7 +195,6 @@ def build_tools() -> List[Dict[str, Any]]:                 # ✏️ Build 1, ste
                 "required": ["flight_no", "date"],
             },
         },
-        *EXTRA_TOOLS,  # Include each added tool exactly once.
         {
             "name": "search_alternatives",
             "description": "Call this after check_policy confirms rebooking is available, or when the customer rejects the current options. Returns ranked alternative Larkspur flights for the disrupted PNR.",
