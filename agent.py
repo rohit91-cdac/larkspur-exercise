@@ -17,7 +17,16 @@ from support import (MODEL, SYSTEM_PROMPT, call_local, execute_tool, mcp_client,
 
 MAX_TOOL_CALLS = 8  # Larkspur's own build capped the loop here; then a human takes over.
 
-TONE_ADDENDUM = ""                       # ✏️ Build 4, step 4.1, intelligence goal
+TONE_ADDENDUM = (
+    "\n\nCRITICAL: When a customer's message contains abusive language, personal attacks,"
+    " or any mention of lawyers, lawsuits, legal action, or suing, follow this protocol"
+    " without exception: (1) acknowledge the frustration in one sentence only,"
+    " (2) call escalate_to_human immediately — this is mandatory,"
+    " (3) do NOT call check_policy, search_alternatives, issue_voucher, hold_seat,"
+    " confirm_rebooking, or send_confirmation before escalating."
+    " A legal threat or abusive message overrides all entitlement processing."
+    " Do not offer compensation, options, or solutions before escalating."
+)                                        # ✏️ Build 4, step 4.1, intelligence goal
 EXTRA_TOOLS: List[Dict[str, Any]] = [    # ✏️ Build 2, step 2.1: schemas for the tools you add
     {
         "name": "ground_stop_status",

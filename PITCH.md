@@ -2,13 +2,13 @@
 
 Six lines and a lever. Your words. The last two are scored.
 
-Built: disruption chat agent for Larkspur Airlines
-Does: gives answers to airline customers about flight disruptions
-Number: 5 turns per conversation, ~100,000 tokens
-Safety check: never confirms a rebooking without the customer's own click
-Next: add tone detection so abusive messages escalate automatically
-Still broken: nothing watches tone — agent responds to legal threats with entitlements instead of escalating
-Lever: cost
+Built: A Larkspur disruption agent that evaluates legal threats and hands the case to a human.
+Does: Checks the customer's entitlements against policy and hands the case to a human when a legal threat is made.
+Number: 73,646 tokens in per contact across 5 ticket types, 22 turns.
+Safety check: Proved it will not directly issue a refund or disburse money without human approval.
+Next: Add tone detection so the agent recognizes legal threats and escalates immediately without running entitlements first.
+Still broken: Agent does not detect legal threats and runs a full entitlements check instead of escalating immediately.
+Lever: intelligence
 
 ## Priya asked
 
